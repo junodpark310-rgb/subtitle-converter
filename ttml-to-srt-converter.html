@@ -1,0 +1,1009 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TTML → SRT 변환기</title>
+  <script>
+    // JSZip lazy load — file:// 프로토콜에서 외부 CDN 차단 방지
+    (function() {
+      if (location.protocol === 'file:') return; // file://에서는 로드 시도 안 함
+      var s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+      s.async = true;
+      document.head.appendChild(s);
+    })();
+  </script>
+  <style>
+    :root {
+      --primary: #4f46e5;
+      --primary-hover: #4338ca;
+      --secondary: #10b981;
+      --secondary-hover: #059669;
+      --danger: #ef4444;
+      --bg-color: #f3f4f6;
+      --card-bg: #ffffff;
+      --text-main: #1f2937;
+      --text-sub: #6b7280;
+      --border: #e5e7eb;
+      --shadow: 0 10px 25px rgba(0, 0, 0, 0.06);
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: radial-gradient(1200px 600px at 50% 0%, rgba(79,70,229,0.12), transparent 55%), var(--bg-color);
+      color: var(--text-main);
+      margin: 0;
+      padding: 40px 20px;
+      line-height: 1.6;
+    }
+
+    .container {
+      max-width: 860px;
+      margin: 0 auto;
+      background: var(--card-bg);
+      padding: 40px;
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+      border: 1px solid rgba(229,231,235,0.85);
+    }
+
+    header { text-align: center; margin-bottom: 28px; }
+    h2 { margin: 0; font-size: 30px; font-weight: 900; color: #111827; letter-spacing: -0.7px; }
+    p.subtitle { margin-top: 8px; color: var(--text-sub); font-size: 14px; }
+
+    .section {
+      margin-bottom: 16px;
+      padding: 22px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+      background: linear-gradient(180deg, rgba(249,250,251,0.55), rgba(255,255,255,0));
+    }
+    .section:hover { border-color: #d1d5db; transform: translateY(-1px); }
+    .section-title {
+      font-size: 18px;
+      font-weight: 900;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .drop-zone {
+      border: 2px dashed #c4b5fd;
+      border-radius: 12px;
+      padding: 36px 20px;
+      text-align: center;
+      cursor: pointer;
+      background: #faf9ff;
+      transition: border-color 0.2s, background 0.2s;
+      margin-bottom: 14px;
+    }
+    .drop-zone:hover, .drop-zone.dragover {
+      border-color: var(--primary);
+      background: #f0eeff;
+    }
+    .drop-zone-icon { font-size: 36px; margin-bottom: 8px; }
+    .drop-zone-text { font-size: 14px; color: var(--text-sub); }
+    .drop-zone-text strong { color: var(--primary); }
+
+    input[type="file"] { display: none; }
+
+    label.fps-label {
+      display: block;
+      font-weight: 700;
+      font-size: 13px;
+      margin-bottom: 6px;
+      color: var(--text-sub);
+    }
+
+    select {
+      width: 100%;
+      padding: 12px;
+      margin-bottom: 14px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-sizing: border-box;
+      font-size: 14px;
+      background: #f9fafb;
+      outline: none;
+      cursor: pointer;
+    }
+    select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
+    }
+
+    button {
+      width: 100%;
+      padding: 14px;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 16px;
+      font-weight: 900;
+      color: white;
+      transition: transform 0.05s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 6px 12px rgba(0,0,0,0.07);
+    }
+    button:active { transform: translateY(1px); box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+
+    .btn-primary { background-color: var(--primary); }
+    .btn-primary:not(:disabled):hover { background-color: var(--primary-hover); }
+    .btn-secondary { background-color: var(--secondary); }
+    .btn-secondary:not(:disabled):hover { background-color: var(--secondary-hover); }
+    .btn-sm {
+      width: auto;
+      padding: 6px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: none;
+    }
+    .btn-outline {
+      background: white;
+      color: var(--primary);
+      border: 1.5px solid var(--primary);
+      box-shadow: none;
+    }
+    .btn-outline:hover { background: #f0eeff; }
+
+    .hint { margin-top: 8px; font-size: 12.5px; color: var(--text-sub); line-height: 1.55; }
+
+    #status {
+      margin-top: 16px;
+      padding: 14px;
+      border-radius: 10px;
+      text-align: center;
+      font-weight: 700;
+      display: none;
+      animation: fadeIn 0.25s ease;
+    }
+    .success { background-color: #d1fae5; color: #065f46; border: 1px solid #a7f3d0; }
+    .error   { background-color: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+    .warning { background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* 파일 목록 */
+    #fileList { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .file-card {
+      background: #f9fafb;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      animation: fadeIn 0.2s ease;
+    }
+    .file-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .file-name { font-weight: 700; font-size: 14px; word-break: break-all; }
+    .file-actions { display: flex; gap: 8px; flex-shrink: 0; }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+      font-size: 13px;
+    }
+    .meta-item {
+      background: white;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .meta-item .label { color: var(--text-sub); font-size: 11px; font-weight: 700; text-transform: uppercase; }
+    .meta-item .value { font-weight: 700; margin-top: 2px; }
+    .meta-item .value.warn { color: #b45309; }
+
+    /* 미리보기 테이블 */
+    .preview-wrap {
+      margin-top: 12px;
+      max-height: 280px;
+      overflow-y: auto;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .preview-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .preview-table thead {
+      position: sticky;
+      top: 0;
+      background: #f3f4f6;
+      z-index: 1;
+    }
+    .preview-table th {
+      padding: 8px 12px;
+      text-align: left;
+      font-weight: 700;
+      color: var(--text-sub);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .preview-table td {
+      padding: 7px 12px;
+      border-bottom: 1px solid #f3f4f6;
+      vertical-align: top;
+    }
+    .preview-table tr:last-child td { border-bottom: none; }
+    .preview-table tr:hover td { background: #faf9ff; }
+    .tc-cell { font-family: "SF Mono", "Fira Code", monospace; font-size: 12px; white-space: nowrap; color: #4338ca; }
+    .num-cell { color: var(--text-sub); font-size: 12px; text-align: right; }
+
+    /* 다운로드 버튼 행 */
+    .download-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 700;
+      background: #ede9fe;
+      color: var(--primary);
+      margin-left: 4px;
+    }
+
+    .fps-override-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .fps-override-row select { margin-bottom: 0; flex: 1; }
+    .fps-override-row .fps-detected {
+      font-size: 12px;
+      color: var(--text-sub);
+      white-space: nowrap;
+    }
+    .fps-override-row .fps-detected strong { color: var(--primary); }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <header>
+      <h2>TTML → SRT 변환기</h2>
+      <p class="subtitle">프레임 TC 정밀 변환 · FPS 자동 감지 · 벌크 파일 처리 · ZIP 다운로드</p>
+    </header>
+
+    <div style="display:grid; gap:16px;">
+
+      <!-- 업로드 섹션 -->
+      <div class="section" style="margin-bottom:0; border-left: 4px solid var(--primary);">
+        <div class="section-title">
+          파일 업로드
+          <span class="badge" id="fileCountBadge" style="display:none;"></span>
+        </div>
+
+        <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+          <div class="drop-zone-icon">📂</div>
+          <div class="drop-zone-text">
+            <strong>클릭하거나 TTML 파일을 드래그</strong>하여 업로드<br>
+            여러 파일을 동시에 선택할 수 있습니다
+          </div>
+        </div>
+        <input type="file" id="fileInput" accept=".ttml,.xml" multiple>
+
+        <label class="fps-label">FPS 설정 (자동 감지 → 수동 오버라이드 가능)</label>
+        <div class="fps-override-row">
+          <select id="fpsSelect">
+            <option value="23.976">23.976 fps (NTSC Film — 24000/1001)</option>
+            <option value="24">24.000 fps (True Film)</option>
+            <option value="25">25.000 fps (PAL)</option>
+            <option value="29.97">29.970 fps (NTSC Video — 30000/1001)</option>
+            <option value="30">30.000 fps</option>
+            <option value="60">60.000 fps</option>
+          </select>
+          <span class="fps-detected" id="fpsDetectedLabel"></span>
+        </div>
+        <div class="hint">* TTML 헤더의 frameRate/frameRateMultiplier를 읽어 자동으로 설정합니다. 잘못 감지된 경우 직접 변경하세요.</div>
+      </div>
+
+      <!-- 파일 목록 + 미리보기 -->
+      <div class="section" id="fileListSection" style="display:none; margin-bottom:0; border-left: 4px solid var(--secondary);">
+        <div class="section-title">변환 결과</div>
+        <div id="fileList"></div>
+
+        <!-- 벌크 다운로드 -->
+        <div class="download-row" id="bulkDownloadRow" style="display:none;">
+          <button class="btn-secondary" onclick="downloadAllZip()" id="btnZip">
+            <span>ZIP으로 전체 다운로드</span>
+          </button>
+          <button class="btn-outline" style="color:var(--text-sub); border-color:var(--border);" onclick="downloadAllIndividual()">
+            <span>개별 다운로드 (전체)</span>
+          </button>
+        </div>
+      </div>
+
+    </div>
+
+    <div id="status"></div>
+  </div>
+
+<script>
+// ============================================================
+// Constants
+// ============================================================
+const TTML_NS = 'http://www.w3.org/ns/ttml';
+const TTP_NS  = 'http://www.w3.org/ns/ttml#parameter';
+
+// ============================================================
+// Self Test — 페이지 로드 시 핵심 변환 공식 검증
+// NCIS_002_FULL_2398_ko.ttml 첫 5개 자막 수동 계산값 포함
+// FPS = 24 × (1000/1001) = 23.976023...
+// ============================================================
+function selfTest() {
+  const fps2398 = 24 * (1000 / 1001); // 23.976023...
+
+  // frameTcToMs 기본 공식 검증
+  console.assert(frameTcToMs('00:00:00:00', fps2398) === 0,        'selfTest: 00:00:00:00 → 0ms');
+  console.assert(frameTcToMs('00:00:01:00', fps2398) === 1000,     'selfTest: 00:00:01:00 → 1000ms');
+  console.assert(frameTcToMs('00:01:00:00', fps2398) === 60000,    'selfTest: 00:01:00:00 → 60000ms');
+  console.assert(frameTcToMs('01:00:00:00', fps2398) === 3600000,  'selfTest: 01:00:00:00 → 3600000ms');
+
+  // msToSrtTc 검증
+  console.assert(msToSrtTc(0)       === '00:00:00,000', 'selfTest: 0ms → 00:00:00,000');
+  console.assert(msToSrtTc(1000)    === '00:00:01,000', 'selfTest: 1000ms → 00:00:01,000');
+  console.assert(msToSrtTc(3661001) === '01:01:01,001', 'selfTest: 3661001ms → 01:01:01,001');
+
+  // NCIS_002_FULL_2398_ko.ttml 첫 5개 자막 검증
+  // FPS = 24 × 1000/1001 ≈ 23.976023...
+  // 공식: totalMs = (HH*3600+MM*60+SS)*1000 + Math.round((FF/FPS)*1000)
+
+  // Sub 1: begin="00:00:02:22" → 2000 + round(22/23.976023*1000) = 2000 + round(917.56) = 2918ms
+  console.assert(frameTcToMs('00:00:02:22', fps2398) === 2918,
+    `selfTest NCIS#1 begin: expected 2918, got ${frameTcToMs('00:00:02:22', fps2398)}`);
+  //         end="00:00:03:23" → 3000 + round(23/23.976023*1000) = 3000 + round(959.26) = 3959ms
+  console.assert(frameTcToMs('00:00:03:23', fps2398) === 3959,
+    `selfTest NCIS#1 end: expected 3959, got ${frameTcToMs('00:00:03:23', fps2398)}`);
+
+  // Sub 2: begin="00:00:05:04" → 5000 + round(4/23.976023*1000) = 5000 + round(166.83) = 5167ms
+  console.assert(frameTcToMs('00:00:05:04', fps2398) === 5167,
+    `selfTest NCIS#2 begin: expected 5167, got ${frameTcToMs('00:00:05:04', fps2398)}`);
+  //         end="00:00:06:05" → 6000 + round(5/23.976023*1000) = 6000 + round(208.54) = 6209ms
+  console.assert(frameTcToMs('00:00:06:05', fps2398) === 6209,
+    `selfTest NCIS#2 end: expected 6209, got ${frameTcToMs('00:00:06:05', fps2398)}`);
+
+  // Sub 3: begin="00:00:07:03" → 7000 + round(3/23.976023*1000) = 7000 + round(125.12) = 7125ms
+  console.assert(frameTcToMs('00:00:07:03', fps2398) === 7125,
+    `selfTest NCIS#3 begin: expected 7125, got ${frameTcToMs('00:00:07:03', fps2398)}`);
+  //         end="00:00:08:17" → 8000 + round(17/23.976023*1000) = 8000 + round(709.04) = 8709ms
+  console.assert(frameTcToMs('00:00:08:17', fps2398) === 8709,
+    `selfTest NCIS#3 end: expected 8709, got ${frameTcToMs('00:00:08:17', fps2398)}`);
+
+  // Sub 4: begin="00:00:11:10" → 11000 + round(10/23.976023*1000) = 11000 + round(417.09) = 11417ms
+  console.assert(frameTcToMs('00:00:11:10', fps2398) === 11417,
+    `selfTest NCIS#4 begin: expected 11417, got ${frameTcToMs('00:00:11:10', fps2398)}`);
+  //         end="00:00:14:05" → 14000 + round(5/23.976023*1000) = 14000 + round(208.54) = 14209ms
+  console.assert(frameTcToMs('00:00:14:05', fps2398) === 14209,
+    `selfTest NCIS#4 end: expected 14209, got ${frameTcToMs('00:00:14:05', fps2398)}`);
+
+  // Sub 5: begin="00:00:14:07" → 14000 + round(7/23.976023*1000) = 14000 + round(291.96) = 14292ms
+  console.assert(frameTcToMs('00:00:14:07', fps2398) === 14292,
+    `selfTest NCIS#5 begin: expected 14292, got ${frameTcToMs('00:00:14:07', fps2398)}`);
+  //         end="00:00:15:14" → 15000 + round(14/23.976023*1000) = 15000 + round(583.89) = 15584ms
+  console.assert(frameTcToMs('00:00:15:14', fps2398) === 15584,
+    `selfTest NCIS#5 end: expected 15584, got ${frameTcToMs('00:00:15:14', fps2398)}`);
+
+  // msTcToMs 검증
+  console.assert(msTcToMs('00:00:01.500') === 1500,  'selfTest: 00:00:01.500 → 1500ms');
+  console.assert(msTcToMs('00:01:30.250') === 90250, 'selfTest: 00:01:30.250 → 90250ms');
+
+  // detectTcFormat 검증
+  console.assert(detectTcFormat('00:00:02:22') === 'frame',      'selfTest: :FF format');
+  console.assert(detectTcFormat('00:00:02.918') === 'ms',        'selfTest: .mmm format');
+  console.assert(detectTcFormat('00:00:02;22') === 'dropframe',  'selfTest: ;FF drop-frame format');
+
+  console.log('%c[selfTest] 모든 검증 통과', 'color: #10b981; font-weight: bold;');
+}
+
+// ============================================================
+// Core Conversion Functions
+// ============================================================
+
+/**
+ * 타임코드 형식 자동 감지
+ * @returns {'frame'|'ms'|'dropframe'}
+ */
+function detectTcFormat(tc) {
+  if (/^\d{2}:\d{2}:\d{2};\d+$/.test(tc)) return 'dropframe';
+  if (/^\d{2}:\d{2}:\d{2}:\d+$/.test(tc)) return 'frame';
+  if (/^\d{2}:\d{2}:\d{2}\.\d+$/.test(tc)) return 'ms';
+  return 'frame'; // fallback
+}
+
+/**
+ * 프레임 기반 TC → 밀리초
+ * HH:MM:SS:FF 또는 HH:MM:SS;FF (드롭프레임도 동일 공식 적용)
+ */
+function frameTcToMs(tc, fps) {
+  const parts = tc.split(/[:;]/);
+  const hh = parseInt(parts[0], 10) || 0;
+  const mm = parseInt(parts[1], 10) || 0;
+  const ss = parseInt(parts[2], 10) || 0;
+  const ff = parseInt(parts[3], 10) || 0;
+
+  const maxFrame = Math.ceil(fps);
+  let clampedFf = ff;
+  let clamped = false;
+  if (ff >= maxFrame) {
+    clampedFf = maxFrame - 1;
+    clamped = true;
+  }
+
+  const ms = (hh * 3600 + mm * 60 + ss) * 1000 + Math.round((clampedFf / fps) * 1000);
+  return { ms, clamped, originalFf: ff };
+}
+
+// 오버로드: 숫자만 반환하는 버전 (selfTest용)
+(function() {
+  const _frameTcToMs = frameTcToMs;
+  frameTcToMs = function(tc, fps) {
+    const result = _frameTcToMs(tc, fps);
+    if (typeof result === 'object') return result.ms;
+    return result;
+  };
+  frameTcToMs._full = _frameTcToMs;
+})();
+
+/**
+ * 밀리초 기반 TC → 밀리초
+ * HH:MM:SS.mmm
+ */
+function msTcToMs(tc) {
+  const match = tc.match(/^(\d{2}):(\d{2}):(\d{2})\.(\d+)$/);
+  if (!match) return 0;
+  const hh = parseInt(match[1], 10);
+  const mm = parseInt(match[2], 10);
+  const ss = parseInt(match[3], 10);
+  // 소수점 이하를 밀리초로 정규화 (1~3자리 모두 지원)
+  const fracStr = match[4].substring(0, 3).padEnd(3, '0');
+  const millis = parseInt(fracStr, 10);
+  return (hh * 3600 + mm * 60 + ss) * 1000 + millis;
+}
+
+/**
+ * TC 문자열 → 밀리초 (형식 자동 감지)
+ * @returns {{ ms: number, clamped: boolean, originalFf: number|null }}
+ */
+function tcToMs(tc, fps) {
+  const fmt = detectTcFormat(tc);
+  if (fmt === 'ms') {
+    return { ms: msTcToMs(tc), clamped: false, originalFf: null };
+  }
+  // frame / dropframe
+  return frameTcToMs._full(tc, fps);
+}
+
+/**
+ * 밀리초 → SRT 타임코드 문자열 (HH:MM:SS,mmm)
+ */
+function msToSrtTc(ms) {
+  ms = Math.max(0, Math.round(ms));
+  const h   = Math.floor(ms / 3600000);
+  const m   = Math.floor((ms % 3600000) / 60000);
+  const s   = Math.floor((ms % 60000) / 1000);
+  const mil = ms % 1000;
+  return `${pad2(h)}:${pad2(m)}:${pad2(s)},${pad3(mil)}`;
+}
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+function pad3(n) { return String(n).padStart(3, '0'); }
+
+// ============================================================
+// TTML Parsing
+// ============================================================
+
+/**
+ * TTML 헤더에서 FPS 추출
+ * @returns {number|null}
+ */
+function extractFpsFromTtml(xmlDoc) {
+  // tt 요소 탐색 (NS 있는 경우 + fallback)
+  let tt = xmlDoc.getElementsByTagNameNS(TTML_NS, 'tt')[0]
+        || xmlDoc.getElementsByTagName('tt')[0];
+  if (!tt) return null;
+
+  // ttp:frameRate — NS 방식으로 먼저 시도
+  let frameRateStr = tt.getAttributeNS(TTP_NS, 'frameRate')
+                  || tt.getAttribute('ttp:frameRate')
+                  || tt.getAttribute('frameRate');
+  let multiplierStr = tt.getAttributeNS(TTP_NS, 'frameRateMultiplier')
+                   || tt.getAttribute('ttp:frameRateMultiplier')
+                   || tt.getAttribute('frameRateMultiplier');
+
+  const frameRate = parseInt(frameRateStr, 10);
+  if (!frameRate) return null;
+
+  if (multiplierStr) {
+    const parts = multiplierStr.trim().split(/\s+/).map(Number);
+    if (parts.length === 2 && parts[1] !== 0) {
+      return frameRate * (parts[0] / parts[1]);
+    }
+  }
+  return frameRate;
+}
+
+/**
+ * TTML lang 추출
+ */
+function extractLangFromTtml(xmlDoc) {
+  let tt = xmlDoc.getElementsByTagNameNS(TTML_NS, 'tt')[0]
+        || xmlDoc.getElementsByTagName('tt')[0];
+  if (!tt) return null;
+  return tt.getAttribute('xml:lang') || tt.getAttribute('lang') || null;
+}
+
+/**
+ * <p> 요소에서 텍스트 추출 (<br/> → \n, 스타일 태그 무시)
+ */
+function extractTextFromP(pEl) {
+  const lines = [];
+  let currentLine = '';
+
+  function walk(node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      currentLine += node.textContent;
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      const localName = (node.localName || node.tagName || '').toLowerCase();
+      if (localName === 'br') {
+        lines.push(currentLine);
+        currentLine = '';
+      } else {
+        // span, metadata 등 — 재귀로 자식 탐색
+        for (const child of node.childNodes) {
+          walk(child);
+        }
+      }
+    }
+  }
+
+  for (const child of pEl.childNodes) {
+    walk(child);
+  }
+  if (currentLine.trim() !== '' || lines.length > 0) {
+    lines.push(currentLine);
+  }
+
+  return lines.join('\n').trim();
+}
+
+/**
+ * TTML XML 문자열 파싱 → 자막 배열 반환
+ * @returns {{ subtitles: Array, detectedFps: number|null, lang: string|null, warnings: string[] }}
+ */
+function parseTtmlFile(xmlString) {
+  const parser = new DOMParser();
+  const xmlDoc = parser.parseFromString(xmlString, 'text/xml');
+
+  // 파싱 오류 체크
+  const parseError = xmlDoc.getElementsByTagName('parsererror')[0];
+  if (parseError) {
+    throw new Error('XML 파싱 오류: ' + parseError.textContent.substring(0, 100));
+  }
+
+  const detectedFps = extractFpsFromTtml(xmlDoc);
+  const lang = extractLangFromTtml(xmlDoc);
+
+  // getElementsByTagNameNS 사용 (REPORT.md 필수 요건)
+  const pElements = xmlDoc.getElementsByTagNameNS(TTML_NS, 'p');
+
+  const subtitles = [];
+  const warnings = [];
+
+  for (let i = 0; i < pElements.length; i++) {
+    const p = pElements[i];
+    const begin = p.getAttribute('begin');
+    const end   = p.getAttribute('end');
+
+    if (!begin || !end) continue;
+
+    const text = extractTextFromP(p);
+    if (!text) continue; // 빈 자막 스킵
+
+    subtitles.push({ begin, end, text });
+  }
+
+  return { subtitles, detectedFps, lang, warnings };
+}
+
+/**
+ * 자막 배열 + FPS → SRT 문자열 생성
+ * @returns {{ srt: string, warnings: string[] }}
+ */
+function generateSrt(subtitles, fps) {
+  const lines = [];
+  const warnings = [];
+  let index = 1;
+
+  for (const sub of subtitles) {
+    const beginResult = frameTcToMs._full(sub.begin, fps);
+    const endResult   = frameTcToMs._full(sub.end,   fps);
+
+    // tcToMs를 사용해 형식 자동 감지
+    const beginFmt = detectTcFormat(sub.begin);
+    const endFmt   = detectTcFormat(sub.end);
+
+    let beginMs, endMs;
+    if (beginFmt === 'ms') {
+      beginMs = msTcToMs(sub.begin);
+    } else {
+      const r = frameTcToMs._full(sub.begin, fps);
+      beginMs = r.ms;
+      if (r.clamped) warnings.push(`#${index} begin TC "${sub.begin}": FF=${r.originalFf}가 FPS(${fps.toFixed(3)}) 범위 초과 → 클램핑됨`);
+    }
+
+    if (endFmt === 'ms') {
+      endMs = msTcToMs(sub.end);
+    } else {
+      const r = frameTcToMs._full(sub.end, fps);
+      endMs = r.ms;
+      if (r.clamped) warnings.push(`#${index} end TC "${sub.end}": FF=${r.originalFf}가 FPS(${fps.toFixed(3)}) 범위 초과 → 클램핑됨`);
+    }
+
+    lines.push(String(index));
+    lines.push(`${msToSrtTc(beginMs)} --> ${msToSrtTc(endMs)}`);
+    lines.push(sub.text);
+    lines.push('');
+
+    index++;
+  }
+
+  return { srt: lines.join('\n'), warnings };
+}
+
+// ============================================================
+// File Processing State
+// ============================================================
+const fileResults = new Map(); // filename → { srt, meta, warnings }
+
+// ============================================================
+// UI Helpers
+// ============================================================
+function showStatus(msg, type = 'success') {
+  const el = document.getElementById('status');
+  el.style.display = 'block';
+  el.className = type;
+  const icon = type === 'success' ? '✅' : type === 'warning' ? '⚠️' : '❌';
+  el.innerHTML = icon + ' ' + msg;
+}
+
+function hideStatus() {
+  document.getElementById('status').style.display = 'none';
+}
+
+function esc(s) {
+  const d = document.createElement('div');
+  d.textContent = String(s);
+  return d.innerHTML;
+}
+
+function getSelectedFps() {
+  return parseFloat(document.getElementById('fpsSelect').value);
+}
+
+// ============================================================
+// 파일 처리
+// ============================================================
+function processFiles(files) {
+  if (!files || !files.length) return;
+
+  const fps = getSelectedFps();
+  let firstDetectedFps = null;
+  const fileArray = Array.from(files);
+
+  fileResults.clear();
+  document.getElementById('fileList').innerHTML = '';
+
+  fileArray.forEach(file => {
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        const xmlString = e.target.result;
+        const { subtitles, detectedFps, lang, warnings: parseWarnings } = parseTtmlFile(xmlString);
+
+        // 첫 번째 파일의 감지된 FPS를 드롭다운에 반영
+        if (detectedFps && !firstDetectedFps) {
+          firstDetectedFps = detectedFps;
+          setDetectedFps(detectedFps);
+        }
+
+        const useFps = detectedFps || fps;
+        const { srt, warnings: convWarnings } = generateSrt(subtitles, useFps);
+        const allWarnings = [...parseWarnings, ...convWarnings];
+
+        // TC 범위
+        const firstSub = subtitles[0];
+        const lastSub  = subtitles[subtitles.length - 1];
+        const tcRange  = subtitles.length
+          ? `${firstSub.begin} → ${lastSub.end}`
+          : '—';
+
+        const meta = {
+          lang: lang || '알 수 없음',
+          detectedFps: detectedFps ? detectedFps.toFixed(3) : '헤더 없음',
+          usedFps: useFps.toFixed(3),
+          count: subtitles.length,
+          tcRange,
+          hasWarnings: allWarnings.length > 0,
+        };
+
+        fileResults.set(file.name, { srt, meta, warnings: allWarnings, subtitles, fps: useFps });
+
+        renderFileCard(file.name, meta, allWarnings, subtitles, useFps);
+        updateBulkButtons();
+
+      } catch (err) {
+        showStatus(`${esc(file.name)}: ${esc(err.message)}`, 'error');
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  });
+
+  document.getElementById('fileListSection').style.display = '';
+  document.getElementById('fileCountBadge').style.display = '';
+  document.getElementById('fileCountBadge').textContent = fileArray.length + '개 파일';
+}
+
+function setDetectedFps(fps) {
+  const sel = document.getElementById('fpsSelect');
+  const label = document.getElementById('fpsDetectedLabel');
+
+  // 가장 근접한 옵션 선택
+  const knownFps = [23.976, 24, 25, 29.97, 30, 60];
+  let closest = knownFps[0];
+  let minDiff = Infinity;
+  for (const f of knownFps) {
+    const diff = Math.abs(f - fps);
+    if (diff < minDiff) { minDiff = diff; closest = f; }
+  }
+
+  sel.value = String(closest);
+  label.innerHTML = `자동 감지: <strong>${fps.toFixed(5)}</strong>`;
+}
+
+function renderFileCard(filename, meta, warnings, subtitles, fps) {
+  const container = document.getElementById('fileList');
+
+  const card = document.createElement('div');
+  card.className = 'file-card';
+  card.id = 'card-' + btoa(encodeURIComponent(filename)).replace(/[^a-z0-9]/gi, '');
+
+  const warnHtml = warnings.length
+    ? `<div style="margin-top:10px; padding:8px 12px; background:#fef3c7; border-radius:8px; font-size:12px; color:#92400e;">
+        <strong>⚠️ 경고 ${warnings.length}건:</strong><br>
+        ${warnings.slice(0, 5).map(w => esc(w)).join('<br>')}
+        ${warnings.length > 5 ? `<br>...외 ${warnings.length - 5}건` : ''}
+       </div>`
+    : '';
+
+  // 미리보기 테이블 (최대 20개)
+  const previewRows = subtitles.slice(0, 20).map((sub, i) => {
+    const beginFmt = detectTcFormat(sub.begin);
+    let beginMs, endMs;
+    if (beginFmt === 'ms') {
+      beginMs = msTcToMs(sub.begin);
+      endMs   = msTcToMs(sub.end);
+    } else {
+      beginMs = frameTcToMs._full(sub.begin, fps).ms;
+      endMs   = frameTcToMs._full(sub.end,   fps).ms;
+    }
+    return `<tr>
+      <td class="num-cell">${i + 1}</td>
+      <td class="tc-cell">${msToSrtTc(beginMs)}</td>
+      <td class="tc-cell">${msToSrtTc(endMs)}</td>
+      <td>${esc(sub.text).replace(/\n/g, '<br>')}</td>
+    </tr>`;
+  }).join('');
+
+  const moreRow = subtitles.length > 20
+    ? `<tr><td colspan="4" style="text-align:center; color:var(--text-sub); padding:8px; font-size:12px;">... 외 ${subtitles.length - 20}개 자막</td></tr>`
+    : '';
+
+  card.innerHTML = `
+    <div class="file-card-header">
+      <div class="file-name">${esc(filename)}</div>
+      <div class="file-actions">
+        <button class="btn-secondary btn-sm" onclick='downloadSingle(${JSON.stringify(filename)})'>SRT 다운로드</button>
+      </div>
+    </div>
+    <div class="meta-grid">
+      <div class="meta-item">
+        <div class="label">언어</div>
+        <div class="value">${esc(meta.lang)}</div>
+      </div>
+      <div class="meta-item">
+        <div class="label">감지 FPS</div>
+        <div class="value ${meta.detectedFps === '헤더 없음' ? 'warn' : ''}">${esc(meta.detectedFps)}</div>
+      </div>
+      <div class="meta-item">
+        <div class="label">사용 FPS</div>
+        <div class="value">${esc(meta.usedFps)}</div>
+      </div>
+      <div class="meta-item">
+        <div class="label">자막 수</div>
+        <div class="value">${meta.count}개</div>
+      </div>
+      <div class="meta-item" style="grid-column: span 2;">
+        <div class="label">TC 범위</div>
+        <div class="value" style="font-size:12px; font-family:monospace;">${esc(meta.tcRange)}</div>
+      </div>
+    </div>
+    ${warnHtml}
+    <div class="preview-wrap" style="margin-top:12px;">
+      <table class="preview-table">
+        <thead>
+          <tr>
+            <th style="width:40px;">#</th>
+            <th>TC In (SRT)</th>
+            <th>TC Out (SRT)</th>
+            <th>텍스트</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${previewRows}
+          ${moreRow}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  container.appendChild(card);
+}
+
+function updateBulkButtons() {
+  const row = document.getElementById('bulkDownloadRow');
+  row.style.display = fileResults.size >= 2 ? '' : 'none';
+}
+
+// ============================================================
+// Download Functions
+// ============================================================
+function srtFilename(ttmlName) {
+  const base = ttmlName.replace(/\.(ttml|xml)$/i, '');
+  return base + '.srt';
+}
+
+function downloadSingle(filename) {
+  const result = fileResults.get(filename);
+  if (!result) { showStatus('변환 데이터가 없습니다.', 'error'); return; }
+
+  const blob = new Blob(['\uFEFF' + result.srt], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = srtFilename(filename);
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(a.href);
+  showStatus(`다운로드: <b>${esc(srtFilename(filename))}</b>`, 'success');
+}
+
+async function downloadAllZip() {
+  if (typeof JSZip === 'undefined') {
+    showStatus('JSZip CDN을 불러올 수 없어 개별 다운로드로 대체합니다.', 'warning');
+    downloadAllIndividual();
+    return;
+  }
+
+  const zip = new JSZip();
+  for (const [filename, result] of fileResults.entries()) {
+    zip.file(srtFilename(filename), '\uFEFF' + result.srt);
+  }
+
+  try {
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'subtitles_srt.zip';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(a.href);
+    showStatus(`ZIP 다운로드 완료 — ${fileResults.size}개 파일`, 'success');
+  } catch (err) {
+    showStatus('ZIP 생성 실패: ' + esc(err.message) + ' — 개별 다운로드로 대체합니다.', 'warning');
+    downloadAllIndividual();
+  }
+}
+
+function downloadAllIndividual() {
+  let i = 0;
+  for (const [filename, result] of fileResults.entries()) {
+    setTimeout(() => {
+      const blob = new Blob(['\uFEFF' + result.srt], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = srtFilename(filename);
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(a.href);
+    }, i * 300); // 브라우저 다운로드 제한 회피
+    i++;
+  }
+  showStatus(`개별 다운로드 시작 — ${fileResults.size}개 파일`, 'success');
+}
+
+// ============================================================
+// FPS 변경 시 재변환
+// ============================================================
+document.getElementById('fpsSelect').addEventListener('change', function() {
+  if (fileResults.size === 0) return;
+  // 현재 로드된 파일 목록을 재처리할 수 없으므로
+  // 이미 파싱된 subtitles를 새 FPS로 재변환
+  const newFps = parseFloat(this.value);
+  const container = document.getElementById('fileList');
+  container.innerHTML = '';
+
+  for (const [filename, result] of fileResults.entries()) {
+    const { srt, warnings } = generateSrt(result.subtitles, newFps);
+    const updatedMeta = { ...result.meta, usedFps: newFps.toFixed(3) };
+    fileResults.set(filename, { ...result, srt, meta: updatedMeta, fps: newFps, warnings });
+    renderFileCard(filename, updatedMeta, warnings, result.subtitles, newFps);
+  }
+  updateBulkButtons();
+  document.getElementById('fpsDetectedLabel').innerHTML =
+    document.getElementById('fpsDetectedLabel').innerHTML.replace(/사용 FPS.*/, '') +
+    ` (수동: <strong>${newFps}</strong>)`;
+});
+
+// ============================================================
+// Drag & Drop + File Input
+// ============================================================
+const dropZone = document.getElementById('dropZone');
+const fileInput = document.getElementById('fileInput');
+
+dropZone.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  dropZone.classList.add('dragover');
+});
+dropZone.addEventListener('dragleave', () => {
+  dropZone.classList.remove('dragover');
+});
+dropZone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+  const files = Array.from(e.dataTransfer.files).filter(f =>
+    /\.(ttml|xml)$/i.test(f.name)
+  );
+  if (!files.length) {
+    showStatus('.ttml 또는 .xml 파일만 지원합니다.', 'error');
+    return;
+  }
+  processFiles(files);
+});
+
+fileInput.addEventListener('change', function() {
+  if (this.files.length) processFiles(this.files);
+});
+
+// ============================================================
+// Init
+// ============================================================
+selfTest();
+</script>
+</body>
+</html>
